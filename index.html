@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1d5fbf">
+<title>Road ETA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm car dashboard, glanceable at arm's length
+   IDEA: a highway sign + speedometer cluster
+   PICTURE: huge live km/h readout, then a road strip with your car moving to the destination
+   COLOUR and TYPE: expressway-sign blue field, white, ink, lane-line yellow accent; Barlow Condensed numbers, Inter labels
+   LAYOUT: sign band (destination) → readout → road strip → tile grid → controls */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f9,#0d1218);--card:light-dark(#fff,#151c25);--ink:light-dark(#0f1a2a,#eef3f9);--mute:light-dark(#5a6778,#8d9aab);--line:light-dark(#dbe1e9,#243040);--sign:#1d5fbf;--signInk:#fff;--lane:#ffd200;--road:light-dark(#2a2f36,#05080c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root[data-mode=day]{color-scheme:light}
+:root[data-mode=night]{color-scheme:dark;--bg:#000;--card:#07090c;--ink:#c3ccd6;--mute:#6b7684;--line:#161c24;--sign:#0e3268;--signInk:#c9d4e2;--lane:#b89500;--road:#000;--car:#9aa6b4}
+:root[data-mode=night] body{filter:brightness(var(--dim,1))}
+*{box-sizing:border-box;min-width:0}
+:root{--car:#fff}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.num{font-family:"Barlow Condensed",Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wrap{max-width:880px;margin:0 auto;padding:0 max(4vw,14px)}
+button,input{font:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.sign{background:var(--sign);color:var(--signInk);padding:14px 0 18px;padding-top:max(14px,env(safe-area-inset-top))}
+.sign .wrap{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;justify-content:space-between}
+.sign h1{margin:0;font:600 30px/1.05 "Barlow Condensed",sans-serif;letter-spacing:.01em}
+.sign small{display:block;font-size:13px;opacity:.85}
+.dest{display:flex;gap:8px;align-items:center}
+.dest label{font-size:13px;opacity:.9}
+.dest input{width:7.5em;height:44px;border-radius:8px;border:2px solid #ffffff55;background:#ffffff1a;color:var(--signInk);padding:0 10px;font-size:18px;font-family:"Barlow Condensed",sans-serif}
+.dest input:focus{outline:3px solid var(--lane);outline-offset:1px}
+.pill{font-size:13px;padding:4px 10px;border-radius:99px;background:#00000033;white-space:nowrap}
+.pill i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#aaa;margin-right:6px;vertical-align:1px}
+.pill.ok i{background:#4ade80}.pill.warn i{background:var(--lane)}.pill.bad i{background:#ff6b6b}
+</style>
+<header class="sign">
+  <div class="wrap">
+    <div><h1>Road ETA</h1><small>Live speed and time to destination</small></div>
+    <form class="dest" id="destForm">
+      <label for="total">Trip distance</label>
+      <input id="total" class="num" type="number" inputmode="decimal" min="0" step="0.1" placeholder="km">
+      <span class="pill" id="gps"><i></i><span>GPS off</span></span>
+    </form>
+  </div>
+</header>
+
+<style>
+.hero{display:grid;grid-template-columns:1.4fr 1fr;gap:12px;padding:18px 0 8px;align-items:stretch}
+.big{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 18px;display:flex;flex-direction:column;justify-content:center}
+.big .v{font-size:clamp(88px,22vw,168px);line-height:.9;font-weight:700}
+.big .u{font-size:15px;color:var(--mute)}
+.side{display:grid;gap:12px}
+.mini{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 16px;display:flex;flex-direction:column;justify-content:center}
+.mini .v{font-size:clamp(38px,9vw,56px);line-height:1;font-weight:600}
+.lbl{font-size:13px;color:var(--mute)}
+@media(max-width:600px){.hero{grid-template-columns:1fr}.side{grid-template-columns:1fr 1fr}}
+</style>
+<main class="wrap">
+<section class="hero" aria-live="polite">
+  <div class="big"><span class="lbl">Speed now</span><span class="v num" id="kmh">0</span><span class="u">km/h</span></div>
+  <div class="side">
+    <div class="mini"><span class="lbl">km per minute</span><span class="v num" id="kmm">0.00</span></div>
+    <div class="mini"><span class="lbl">km per second</span><span class="v num" id="kms">0.0000</span></div>
+  </div>
+</section>
+
+<style>
+.road{margin:6px 0 14px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.strip{position:relative;height:46px;border-radius:10px;background:var(--road);overflow:hidden;margin:8px 0}
+.strip::before{content:"";position:absolute;left:0;right:0;top:50%;height:3px;margin-top:-1.5px;background:repeating-linear-gradient(90deg,var(--lane) 0 18px,transparent 18px 34px);opacity:.85}
+.done{position:absolute;left:0;top:0;bottom:0;background:#1d5fbf55;transition:width .8s}
+.car{position:absolute;top:50%;width:34px;height:20px;margin:-10px 0 0 -17px;background:var(--car);border-radius:6px 9px 9px 6px;box-shadow:0 2px 6px #0008;transition:left .8s}
+.car::after{content:"";position:absolute;right:4px;top:4px;width:9px;height:12px;border-radius:2px;background:var(--sign)}
+.flag{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:14px;height:22px;background:repeating-conic-gradient(#fff 0 25%,#111 0 50%) 0 0/7px 7px;border-radius:2px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.ends b{color:var(--ink);font-weight:600}
+</style>
+<section class="road">
+  <div class="ends"><span>Driven <b class="num" id="driven">0.0 km</b></span><span><b class="num" id="pct">0%</b></span><span>Left <b class="num" id="left2">— km</b></span></div>
+  <div class="strip"><div class="done" id="done" style="width:0"></div><div class="flag"></div><div class="car" id="car" style="left:17px"></div></div>
+  <form class="sync" id="syncForm">
+    <label for="mapsLeft">Km left in Google Maps</label>
+    <input id="mapsLeft" class="num" type="number" inputmode="decimal" min="0" step="0.1" placeholder="e.g. 84.5">
+    <button class="btn" type="submit">Sync</button>
+    <span class="lbl" id="syncNote"></span>
+  </form>
+</section>
+<style>
+.sync{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.sync label{font-size:13px;color:var(--mute);flex:1 1 100%}
+.sync input{width:8em;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px;font-size:20px}
+.sync input:focus{outline:3px solid var(--sign);outline-offset:1px}
+</style>
+
+<style>
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.tile .v{font-size:clamp(30px,7vw,42px);line-height:1.05;font-weight:600}
+.tile .s{font-size:13px;color:var(--mute);margin-top:2px}
+.tile.key{background:var(--sign);border-color:var(--sign);color:var(--signInk)}
+.tile.key .lbl,.tile.key .s{color:#ffffffcc}
+@media(max-width:600px){.tiles{grid-template-columns:1fr 1fr}}
+</style>
+<section class="tiles">
+  <div class="tile key"><div class="lbl">Time left</div><div class="v num" id="tleft">—</div><div class="s" id="tleftAvg">at trip average: —</div></div>
+  <div class="tile"><div class="lbl">Arrival (ETA)</div><div class="v num" id="eta">—</div><div class="s" id="etaAvg">at trip average: —</div></div>
+  <div class="tile"><div class="lbl">Distance left</div><div class="v num" id="left">—</div><div class="s" id="ofTotal">set trip distance above</div></div>
+  <div class="tile"><div class="lbl">Elapsed</div><div class="v num" id="elapsed">0:00:00</div><div class="s" id="moving">moving 0:00:00</div></div>
+  <div class="tile"><div class="lbl">Average speed</div><div class="v num" id="avg">0</div><div class="s" id="avgMov">km/h incl. stops · moving 0</div></div>
+  <div class="tile"><div class="lbl">Top speed</div><div class="v num" id="top">0</div><div class="s">km/h this trip</div></div>
+</section>
+
+<style>
+.ctrl{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 8px}
+.btn{min-height:48px;padding:0 20px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:600;cursor:pointer}
+.btn:focus-visible{outline:3px solid var(--sign);outline-offset:2px}
+.btn.go{background:var(--sign);border-color:var(--sign);color:var(--signInk);flex:1 1 180px;font-size:18px}
+.btn.on{border-color:var(--sign);color:var(--sign)}
+.note{font-size:13px;color:var(--mute);margin:6px 0 28px;padding-bottom:env(safe-area-inset-bottom)}
+.msg{display:none;margin:10px 0 0;padding:10px 14px;border-radius:10px;background:light-dark(#fff6d6,#2b2508);border:1px solid light-dark(#f0d77a,#5a4a10);font-size:14px}
+.msg.show{display:block}
+.dimrow{flex:1 1 100%;display:flex;align-items:center;gap:12px;font-size:14px;color:var(--mute)}.dimrow input{flex:1;height:44px;accent-color:var(--sign)}
+</style>
+<section>
+  <div class="msg" id="msg"></div>
+  <div class="ctrl">
+    <label class="dimrow" id="dimRow" hidden>Night brightness <input id="dim" type="range" min="35" max="100" value="70"></label>
+    <button class="btn go" id="start" type="button">Start trip</button>
+    <button class="btn" id="mode" type="button">Night mode</button>
+    <button class="btn" id="wake" type="button">Keep screen on</button>
+    <button class="btn" id="demo" type="button">Demo drive</button>
+    <button class="btn" id="reset" type="button">Reset</button>
+  </div>
+  <p class="note">Using it with Google Maps: on Android, run both in split screen and GPS stays live. On iPhone the page pauses while Maps is in front; when you switch back it fills the gap with straight-line distance, so tap Sync with the km Maps shows for an exact figure. Time left uses your current speed; when you're stopped or crawling under 5 km/h it falls back to the trip average. Trip progress is saved on this device, so a reload won't lose it. GPS needs the page opened over https with location allowed.</p>
+</section>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const KEY='roadEta.v1';
+let S={total:0,traveled:0,elapsed:0,moving:0,top:0,running:false};
+try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+S.running=false;
+let speed=0,last=null,lastFixAt=0,watchId=null,demoT=null,demoClock=0,wakeLock=null,wantWake=false,prevTick=Date.now(),gapKm=0;
+
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const hms=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')};
+const clock=sec=>{const d=new Date(Date.now()+sec*1000);const t=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});const days=Math.floor((new Date(d).setHours(0,0,0,0)-new Date().setHours(0,0,0,0))/864e5);return days>0?t+' +'+days+'d':t};
+const hav=(a,b)=>{const R=6371000,r=Math.PI/180,dl=(b.lat-a.lat)*r,dn=(b.lon-a.lon)*r;const h=Math.sin(dl/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+const msg=t=>{const m=$('msg');m.textContent=t||'';m.classList.toggle('show',!!t)};
+const gps=(cls,t)=>{const p=$('gps');p.className='pill '+cls;p.lastElementChild.textContent=t};
+
+if(S.total)$('total').value=S.total;
+$('destForm').addEventListener('submit',e=>{e.preventDefault();$('total').blur()});
+$('total').addEventListener('input',()=>{const v=parseFloat($('total').value);S.total=v>0?v:0;save();render()});
+
+function onPos(p){
+  const c=p.coords,fix={lat:c.latitude,lon:c.longitude,t:p.timestamp,acc:c.accuracy};
+  lastFixAt=Date.now();
+  gps(c.accuracy<=25?'ok':'warn','GPS ±'+Math.round(c.accuracy)+' m');
+  if(last&&S.running){
+    const d=hav(last,fix),dt=(fix.t-last.t)/1000;
+    if(dt>0){
+      const derived=d/dt;
+      const raw=(c.speed!=null&&c.speed>=0)?c.speed:derived;
+      if(c.accuracy<=40&&derived<70&&(raw>0.8||d>c.accuracy)){S.traveled+=d/1000;if(dt>10)gapKm+=d/1000}
+      const kmh=dt>10?derived*3.6:raw*3.6;
+      if(dt>10&&gapKm>0.3)$('syncNote').textContent='Back from Maps: added '+gapKm.toFixed(1)+' km (straight line). Sync for exact.';
+      speed=kmh<2?0:speed*0.55+kmh*0.45;
+      if(speed>S.top)S.top=speed;
+    }
+  }
+  last=fix;render();
+}
+function onErr(e){
+  const t=e.code===1?'Location blocked':'No GPS signal';
+  gps('bad',t);
+  if(e.code===1)msg('Location is blocked here. Open this page directly in your phone browser over https and allow location, or tap Demo drive to try it out.');
+}
+function startGps(){
+  if(!('geolocation' in navigator)){onErr({code:1});return}
+  if(watchId==null){
+    gps('warn','Finding GPS…');
+    try{watchId=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000})}catch(e){onErr({code:1})}
+  }
+}
+function stopGps(){if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null}last=null}
+
+function demoStep(){
+  demoClock+=1;
+  const cyc=demoClock%240;
+  const target=cyc>200?0:cyc>185?30:80+25*Math.sin(demoClock/17);
+  speed=speed+(target-speed)*0.25;if(speed<1)speed=0;
+  if(S.running){S.traveled+=speed/3600;if(speed>S.top)S.top=speed}
+  gps('ok','Demo');render();
+}
+
+$('start').addEventListener('click',()=>{
+  S.running=!S.running;msg('');
+  if(S.running){if(!demoT)startGps();prevTick=Date.now()}
+  else{speed=demoT?speed:0}
+  save();render();
+});
+$('demo').addEventListener('click',()=>{
+  if(demoT){clearInterval(demoT);demoT=null;speed=0;gps('','GPS off');$('demo').classList.remove('on');$('demo').textContent='Demo drive';if(S.running)startGps()}
+  else{stopGps();msg('');if(!S.total){S.total=120;$('total').value=120}demoT=setInterval(demoStep,1000);$('demo').classList.add('on');$('demo').textContent='Stop demo';if(!S.running){S.running=true}}
+  save();render();
+});
+$('reset').addEventListener('click',()=>{
+  if($('reset').dataset.arm!=='1'){$('reset').dataset.arm='1';$('reset').textContent='Tap again to reset';setTimeout(()=>{$('reset').dataset.arm='';$('reset').textContent='Reset'},3000);return}
+  $('reset').dataset.arm='';$('reset').textContent='Reset';
+  Object.assign(S,{traveled:0,elapsed:0,moving:0,top:0});speed=0;last=null;save();render();
+});
+$('wake').addEventListener('click',async()=>{
+  try{
+    if(wakeLock){wantWake=false;await wakeLock.release();wakeLock=null}
+    else{wantWake=true;wakeLock=await navigator.wakeLock.request('screen');wakeLock.addEventListener('release',()=>{wakeLock=null;$('wake').classList.remove('on')})}
+    $('wake').classList.toggle('on',!!wakeLock);
+  }catch(e){msg('This browser won’t keep the screen awake from here. Turn off auto-lock in your phone settings for the drive.')}
+});
+
+$('syncForm').addEventListener('submit',e=>{
+  e.preventDefault();
+  const v=parseFloat($('mapsLeft').value);if(!(v>=0))return;
+  if(!S.total||v>S.total-0){S.total=+(S.traveled+v).toFixed(1);$('total').value=S.total}
+  S.traveled=S.total-v;gapKm=0;
+  $('syncNote').textContent='Synced to Maps at '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+  $('mapsLeft').value='';$('mapsLeft').blur();save();render();
+});
+document.addEventListener('visibilitychange',async()=>{
+  if(document.visibilityState!=='visible')return;
+  gapKm=0;
+  if(wantWake&&!wakeLock){try{wakeLock=await navigator.wakeLock.request('screen');$('wake').classList.add('on');wakeLock.addEventListener('release',()=>{wakeLock=null;$('wake').classList.remove('on')})}catch(e){}}
+  render();
+});
+
+// Night mode: Auto (follows phone) -> Night -> Day
+const MODES=['auto','night','day'],LBL={auto:'Night mode',night:'Day mode',day:'Auto theme'};
+let mode='auto',dim=70;
+try{mode=localStorage.getItem(KEY+'.mode')||'auto';dim=+localStorage.getItem(KEY+'.dim')||70}catch(e){}
+function applyMode(){
+  const r=document.documentElement;
+  if(mode==='auto')r.removeAttribute('data-mode');else r.dataset.mode=mode;
+  r.style.setProperty('--dim',dim/100);
+  $('dim').value=dim;$('dimRow').hidden=mode!=='night';
+  $('mode').textContent=LBL[mode];$('mode').classList.toggle('on',mode==='night');
+  const night=mode==='night'||(mode==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name=theme-color]').content=mode==='night'?'#000000':(night?'#0d1218':'#1d5fbf');
+}
+$('mode').addEventListener('click',()=>{mode=MODES[(MODES.indexOf(mode)+1)%3];try{localStorage.setItem(KEY+'.mode',mode)}catch(e){}applyMode()});
+$('dim').addEventListener('input',()=>{dim=+$('dim').value;try{localStorage.setItem(KEY+'.dim',dim)}catch(e){}applyMode()});
+applyMode();
+
+setInterval(()=>{
+  const now=Date.now(),dt=(now-prevTick)/1000;prevTick=now;
+  if(!demoT&&watchId!=null&&lastFixAt&&Date.now()-lastFixAt>8000){speed=0;gps('warn','GPS weak')}
+  if(S.running){S.elapsed+=dt;if(dt<5?speed>=3:gapKm>0.05)S.moving+=dt}
+  save();render();
+},1000);
+
+function render(){
+  $('kmh').textContent=Math.round(speed);
+  $('kmm').textContent=(speed/60).toFixed(2);
+  $('kms').textContent=(speed/3600).toFixed(4);
+  const rem=S.total?Math.max(S.total-S.traveled,0):null;
+  const avg=S.elapsed>5?S.traveled/(S.elapsed/3600):0;
+  const avgMov=S.moving>5?S.traveled/(S.moving/3600):0;
+  $('driven').textContent=S.traveled.toFixed(1)+' km';
+  $('avg').textContent=Math.round(avg);
+  $('avgMov').textContent='km/h incl. stops · moving '+Math.round(avgMov);
+  $('top').textContent=Math.round(S.top);
+  $('elapsed').textContent=hms(S.elapsed);
+  $('moving').textContent='moving '+hms(S.moving);
+  const pct=S.total?Math.min(S.traveled/S.total,1):0;
+  $('pct').textContent=Math.round(pct*100)+'%';
+  $('done').style.width=(pct*100)+'%';
+  $('car').style.left='calc(17px + (100% - 64px) * '+pct+')';
+  if(rem==null){['tleft','eta','left'].forEach(i=>$(i).textContent='—');$('left2').textContent='— km';$('ofTotal').textContent='set trip distance above';$('tleftAvg').textContent=$('etaAvg').textContent='at trip average: —';}
+  else{
+    $('left').textContent=rem.toFixed(1)+' km';$('left2').textContent=rem.toFixed(1)+' km';
+    $('ofTotal').textContent='of '+S.total+' km';
+    if(rem<=0.05){$('tleft').textContent='Arrived';$('eta').textContent='Now';$('tleftAvg').textContent=$('etaAvg').textContent='you made it';}
+    else{
+      const use=speed>=5?speed:avg;
+      if(use>0){const s=rem/use*3600;$('tleft').textContent=hms(s);$('eta').textContent=clock(s)}
+      else{$('tleft').textContent='—';$('eta').textContent='—'}
+      if(avg>0){const s2=rem/avg*3600;$('tleftAvg').textContent='at trip average: '+hms(s2);$('etaAvg').textContent='at trip average: '+clock(s2)}
+      else $('tleftAvg').textContent=$('etaAvg').textContent='at trip average: —';
+    }
+  }
+  const b=$('start');b.textContent=S.running?'Pause trip':(S.elapsed>0?'Resume trip':'Start trip');
+}
+render();
+}
+</script>
+</body>
+</html>
